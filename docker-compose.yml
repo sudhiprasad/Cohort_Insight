@@ -1,0 +1,67 @@
+x-app: &application
+  build: .
+  image: localhost/cohort-insights:local
+  environment:
+    MONGO_URI: mongodb://mongo:27017
+    MONGO_DATABASE: ${MONGO_DATABASE:-cohort_insights}
+    REDIS_URL: redis://redis:6379/0
+    REDIS_PREFIX: ${REDIS_PREFIX:-cohort}
+    CACHE_TTL_SECONDS: ${CACHE_TTL_SECONDS:-86400}
+    RESERVATION_TTL_SECONDS: ${RESERVATION_TTL_SECONDS:-120}
+    PROCESS_MIN_SECONDS: ${PROCESS_MIN_SECONDS:-10}
+    PROCESS_MAX_SECONDS: ${PROCESS_MAX_SECONDS:-20}
+    ENRICH_MIN_SECONDS: ${ENRICH_MIN_SECONDS:-5}
+    ENRICH_MAX_SECONDS: ${ENRICH_MAX_SECONDS:-15}
+    FAILURE_PROBABILITY: ${FAILURE_PROBABILITY:-0.1}
+    LEASE_SECONDS: ${LEASE_SECONDS:-45}
+    POLL_SECONDS: ${POLL_SECONDS:-0.5}
+  depends_on:
+    mongo:
+      condition: service_healthy
+    redis:
+      condition: service_started
+
+services:
+  mongo:
+    image: docker.io/library/mongo:8.0
+    ports:
+      - "127.0.0.1:27017:27017"
+    volumes:
+      - documents:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "quit(db.adminCommand('ping').ok ? 0 : 1)"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  redis:
+    image: docker.io/library/redis:7-alpine
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  api:
+    <<: *application
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/ready', timeout=5)"]
+      interval: 10s
+      timeout: 6s
+      retries: 6
+  worker:
+    <<: *application
+    command: ["python", "-m", "app.worker"]
+    restart: on-failure
+  tests:
+    <<: *application
+    profiles: ["test"]
+    image: localhost/cohort-insights-tests:local
+    build:
+      context: .
+      target: tests
+
+volumes:
+  documents:
